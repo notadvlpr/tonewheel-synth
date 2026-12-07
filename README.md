@@ -2,7 +2,7 @@
 
 A 4-voice polyphonic **Physical Tonewheel FM + Juno-Style Subtractive Synthesizer** built in [Cmajor](https://cmajor.dev/).
 
-The idea started with wanting Hammond-inspired tonewheel oscillators paired with FM capabilities and a straightforward Juno-106-style filter, envelope, and chorus section. The UI and gear logo were translated directly from a quick Paint sketch—including live animated tonewheels driven by real-time DSP telemetry. Generated with **Gemini 4 Hydrogen**.
+The idea started with wanting Hammond-inspired tonewheel oscillators paired with FM capabilities and a straightforward Juno-106-style filter, envelope, and chorus section. The UI and gear logo were translated directly from a quick Paint sketch-including live animated tonewheels driven by real-time DSP telemetry. Generated with **Gemini 4 Hydrogen**.
 
 ## Features
 
