@@ -25,6 +25,7 @@ The idea started with wanting Hammond-inspired tonewheel oscillators paired with
 ## Roadmap
 
 * Export and ship native **VST3** and **CLAP** builds in a future release.
+* Apply to UI a little bit more of my touch
 
 ## License
 
