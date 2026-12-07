@@ -1,0 +1,1028 @@
+namespace TonewheelSynthTypes
+{
+    // Real-time UI Visualizer Telemetry (~60 Hz)
+    struct Telemetry
+    {
+        int activeMask;
+        float w1Phase, w2Phase, w3Phase;
+        float w1JitP, w2JitP, w3JitP;
+        float w1JitA, w2JitA, w3JitA;
+        float w1Out, w2Out, w3Out;
+    }
+}
+
+processor TonewheelSynth [[ main ]]
+{
+    input event std::midi::Message midiIn;
+    output stream float<2> out;
+    output event TonewheelSynthTypes::Telemetry telemetry;
+
+    // ========================================================================
+    // 45 PARAMETER ENDPOINTS
+    // ========================================================================
+
+    // Master & Pitch Bend
+    input event float masterGainDb    [[ name: "Master Gain",      min: -24.0, max: 12.0,    init: -6.0,   step: 0.1,   unit: "dB" ]];
+    input event float pitchBendRange  [[ name: "Pitch Bend Range", min: 1.0,   max: 24.0,    init: 2.0,    step: 1.0,   unit: "st" ]];
+
+    // Tonewheel Tuning (W1, W2, W3)
+    input event float w1Ratio         [[ name: "W1 Pitch Ratio",   min: 0.5,   max: 8.0,     init: 1.0,    step: 0.01 ]];
+    input event float w1Fine          [[ name: "W1 Fine Tune",     min: -100.0,max: 100.0,   init: 0.0,    step: 1.0,   unit: "ct" ]];
+    input event float w2Ratio         [[ name: "W2 Pitch Ratio",   min: 0.5,   max: 8.0,     init: 2.0,    step: 0.01 ]];
+    input event float w2Fine          [[ name: "W2 Fine Tune",     min: -100.0,max: 100.0,   init: 3.0,    step: 1.0,   unit: "ct" ]];
+    input event float w3Ratio         [[ name: "W3 Pitch Ratio",   min: 0.5,   max: 8.0,     init: 3.0,    step: 0.01 ]];
+    input event float w3Fine          [[ name: "W3 Fine Tune",     min: -100.0,max: 100.0,   init: -3.0,   step: 1.0,   unit: "ct" ]];
+
+    // Tonewheel Physics & Metallurgy
+    input event float wheelWeight     [[ name: "Wheel Weight",     min: 0.0,   max: 1.0,     init: 0.15,   step: 0.005 ]];
+    input event float bearingChaos    [[ name: "Bearing Chaos",    min: 0.0,   max: 1.0,     init: 0.12,   step: 0.005 ]];
+    input event float variableWidth   [[ name: "Variable Width",   min: 0.10,  max: 0.90,    init: 0.50,   step: 0.005 ]];
+    input event float xAsymmetry      [[ name: "X-Asymmetry",      min: -0.80, max: 0.80,    init: 0.0,    step: 0.005 ]];
+    input event float yAsymmetry      [[ name: "Y-Asymmetry",      min: -1.0,  max: 1.0,     init: 0.0,    step: 0.005 ]];
+    input event float toothPointy     [[ name: "Tooth Pointy",     min: 0.0,   max: 1.0,     init: 0.25,   step: 0.005 ]];
+    input event float shapeComplexity [[ name: "Shape Complexity", min: 0.0,   max: 1.0,     init: 0.15,   step: 0.005 ]];
+    input event float alloyType       [[ name: "Alloy Type",       min: 0,     max: 2,       init: 0,      step: 1,     text: "Soft Iron|High-Carbon Steel|Nickel-Cobalt" ]];
+    input event float magneticDrive   [[ name: "Magnetic Drive",   min: 1.0,   max: 8.0,     init: 1.8,    step: 0.05 ]];
+    input event float magneticBleed   [[ name: "Magnetic Bleed",   min: 0.0,   max: 1.0,     init: 0.10,   step: 0.005 ]];
+
+    // Dual-Mode FM & 3-Wheel Routing
+    input event float fmAlgorithm     [[ name: "FM Algorithm",     min: 0,     max: 3,       init: 0,      step: 1,     text: "Additive (Parallel)|Stack (W3 -> W2 -> W1)|Parallel Mods ((W2 + W3) -> W1)|Dual Carrier + Sub (W3 -> W2 + W1)" ]];
+    input event float fmMode          [[ name: "FM Mode",          min: 0,     max: 1,       init: 0,      step: 1,     text: "Pickup FM (Phase Mod)|Motor FM (Inertia Freq Mod)" ]];
+    input event float fmDepth         [[ name: "FM Depth",         min: 0.0,   max: 1.0,     init: 0.0,    step: 0.005 ]];
+    input event float w3Feedback      [[ name: "W3 Alloy FB",      min: 0.0,   max: 1.0,     init: 0.0,    step: 0.005 ]];
+
+    // 4-Fader Mixer
+    input event float w1Level         [[ name: "W1 Level",         min: 0.0,   max: 1.0,     init: 0.85,   step: 0.005 ]];
+    input event float w2Level         [[ name: "W2 Level",         min: 0.0,   max: 1.0,     init: 0.50,   step: 0.005 ]];
+    input event float w3Level         [[ name: "W3 Level",         min: 0.0,   max: 1.0,     init: 0.30,   step: 0.005 ]];
+    input event float noiseLevel      [[ name: "Bearing Noise",    min: 0.0,   max: 1.0,     init: 0.08,   step: 0.005 ]];
+
+    // Juno-106 Stepped HPF & IR3109 24dB/oct ZDF LPF
+    input event float junoHpfMode     [[ name: "Juno HPF Mode",    min: 0,     max: 3,       init: 0,      step: 1,     text: "0: Bass Boost (+4dB @ 75Hz)|1: 140 Hz HPF|2: 320 Hz HPF|3: 680 Hz HPF" ]];
+    input event float vcfCutoff       [[ name: "VCF Cutoff",       min: 20.0,  max: 18000.0, init: 3200.0, step: 1.0,   unit: "Hz" ]];
+    input event float vcfResonance    [[ name: "VCF Resonance",    min: 0.0,   max: 1.0,     init: 0.25,   step: 0.005 ]];
+    input event float vcfEnvDepth     [[ name: "VCF Env Depth",    min: 0.0,   max: 1.0,     init: 0.40,   step: 0.005 ]];
+    input event float vcfEnvPolarity  [[ name: "VCF Env Polarity", min: 0,     max: 1,       init: 0,      step: 1,     text: "Normal (+)|Inverted (-)" ]];
+    input event float vcfKeyFollow    [[ name: "VCF Key Follow",   min: 0.0,   max: 1.0,     init: 0.50,   step: 0.005 ]];
+
+    // ADSR Envelope & Routing
+    input event float envAttack       [[ name: "Env Attack",       min: 1.0,   max: 3000.0,  init: 12.0,   step: 1.0,   unit: "ms" ]];
+    input event float envDecay        [[ name: "Env Decay",        min: 5.0,   max: 5000.0,  init: 450.0,  step: 1.0,   unit: "ms" ]];
+    input event float envSustain      [[ name: "Env Sustain",      min: 0.0,   max: 1.0,     init: 0.65,   step: 0.005 ]];
+    input event float envRelease      [[ name: "Env Release",      min: 5.0,   max: 5000.0,  init: 320.0,  step: 1.0,   unit: "ms" ]];
+    input event float vcaMode         [[ name: "VCA Mode",         min: 0,     max: 1,       init: 0,      step: 1,     text: "Envelope (ADSR)|Gate" ]];
+    input event float envToFm         [[ name: "Env to FM Depth",  min: 0,     max: 1,       init: 0,      step: 1,     text: "Off|On" ]];
+
+    // Delayed LFO
+    input event float lfoRate         [[ name: "LFO Rate",         min: 0.1,   max: 20.0,    init: 2.5,    step: 0.05,  unit: "Hz" ]];
+    input event float lfoDelay        [[ name: "LFO Delay",        min: 0.0,   max: 3000.0,  init: 400.0,  step: 1.0,   unit: "ms" ]];
+    input event float lfoToPitch      [[ name: "LFO to Pitch",     min: 0.0,   max: 1.0,     init: 0.0,    step: 0.005 ]];
+    input event float lfoToVcf        [[ name: "LFO to VCF",       min: 0.0,   max: 1.0,     init: 0.0,    step: 0.005 ]];
+    input event float lfoToWidth      [[ name: "LFO to Width/Asym",min: 0.0,   max: 1.0,     init: 0.0,    step: 0.005 ]];
+
+    // BBD Stereo Chorus & Oversampling
+    input event float chorusMode      [[ name: "BBD Stereo Chorus",min: 0,     max: 2,       init: 0,      step: 1,     text: "Off|Mode I (0.5 Hz)|Mode II (0.8 Hz)" ]];
+    input event float oversampling    [[ name: "Oversampling",     min: 0,     max: 3,       init: 2,      step: 1,     text: "1x (Off)|2x|4x|8x" ]];
+
+    // ========================================================================
+    // CONSTANTS & VOICE DATA STRUCTURES
+    // ========================================================================
+    const int NUM_VOICES = 4;
+    const int MAX_OS_FACTOR = 8;
+    const int BBD_BUF_SIZE = 4096;
+    const int BBD_BUF_MASK = 4095;
+    const float64 DENORM = 1.0e-30;
+    const float64 TWO_PI = 2.0 * pi;
+    const float64 HALF_PI = 0.5 * pi;
+
+    struct WheelState
+    {
+        float64 phase;
+        float64 freq;
+        float64 currInc;
+        float64 jitP;
+        float64 jitA;
+        float64 jitPTgt;
+        float64 jitATgt;
+        float64 hState;
+        float64 prevOut;
+        float64 prevOut2;
+    }
+
+    struct VoiceState
+    {
+        bool active;
+        int note;
+        float64 vel;
+        int64 age;
+        int gate;           // 0=off, 1=held, 2=sustained
+        int envStage;       // 0=Idle, 1=Attack, 2=Decay, 3=Sustain, 4=Release
+        float64 envVal;
+        float64 gateEnv;
+        float64 lfoDelayCnt;
+        float64 lfoEnv;
+
+        WheelState w1;
+        WheelState w2;
+        WheelState w3;
+
+        int chaosCnt;
+        float64 hpfS1;
+        float64 hpfB1;
+        float64 hpfB2;
+        float64 vcfS1;
+        float64 vcfS2;
+        float64 vcfS3;
+        float64 vcfS4;
+        float64 pnB0;
+        float64 pnB1;
+        float64 pnB2;
+        float64 pnBp1;
+        float64 pnBp2;
+        float64 dcX1;
+        float64 dcY1;
+    }
+
+    VoiceState[NUM_VOICES] voices;
+    float64[BBD_BUF_SIZE] bbdL;
+    float64[BBD_BUF_SIZE] bbdR;
+
+    // Stored Parameter Values
+    float64 pMasterGainDb = -6.0;
+    float64 pPbRange = 2.0;
+    float64 pW1Ratio = 1.0;
+    float64 pW1Fine = 0.0;
+    float64 pW2Ratio = 2.0;
+    float64 pW2Fine = 3.0;
+    float64 pW3Ratio = 3.0;
+    float64 pW3Fine = -3.0;
+    float64 pWeight = 0.15;
+    float64 pChaos = 0.12;
+    float64 pWidth = 0.50;
+    float64 pXAsym = 0.0;
+    float64 pYAsym = 0.0;
+    float64 pPointy = 0.25;
+    float64 pComplexity = 0.15;
+    int pAlloyType = 0;
+    float64 pDrive = 1.8;
+    float64 pBleed = 0.10;
+    int pFmAlgo = 0;
+    int pFmMode = 0;
+    float64 pFmDepth = 0.0;
+    float64 pFbDepth = 0.0;
+    float64 pLvlW1 = 0.85;
+    float64 pLvlW2 = 0.50;
+    float64 pLvlW3 = 0.30;
+    float64 pLvlNoise = 0.08;
+    int pHpfMode = 0;
+    float64 pVcfCutoff = 3200.0;
+    float64 pVcfRes = 0.25;
+    float64 pVcfEnvDepth = 0.40;
+    int pVcfEnvPolarity = 0;
+    float64 pVcfKeyFollow = 0.50;
+    float64 pEnvAttack = 12.0;
+    float64 pEnvDecay = 450.0;
+    float64 pEnvSustain = 0.65;
+    float64 pEnvRelease = 320.0;
+    bool pVcaGateMode = false;
+    bool pEnvToFm = false;
+    float64 pLfoRate = 2.5;
+    float64 pLfoDelay = 400.0;
+    float64 pLfoPitch = 0.0;
+    float64 pLfoVcf = 0.0;
+    float64 pLfoWidth = 0.0;
+    int pChorusMode = 0;
+    int pOsIndex = 2;
+    int osFactor = 4;
+
+    // Derived DSP Coefficients
+    float64 osSrate = 176400.0;
+    float64 invOsSrate = 1.0 / 176400.0;
+    float64 masterGain = 0.501187;
+    float64 w1Mult = 1.0;
+    float64 w2Mult = 2.0;
+    float64 w3Mult = 3.0;
+    float64 inertiaCoeff = 0.3199;
+    float64 tanhDrive = 0.9468;
+
+    float64 shelfB0 = 1.0, shelfB1 = 0.0, shelfB2 = 0.0, shelfA1 = 0.0, shelfA2 = 0.0;
+    float64 hpfG = 0.0, hpfInv1pg = 1.0;
+    float64 vcfK = 1.005;
+    float64 vcfEnvAmt = 0.40;
+
+    float64 envAttCoeff = 0.001;
+    float64 envDecCoeff = 0.0001;
+    float64 envRelCoeff = 0.0001;
+    float64 gateSlew = 0.002;
+
+    float64 lfoInc = 0.0;
+    float64 lfoDelaySamples = 0.0;
+    float64 lfoFadeInc = 0.0;
+
+    float64 bbdLfoInc = 0.0;
+    float64 bbdLpCoeff = 0.5;
+
+    // 4-Pole Butterworth Decimation Filter (Two Cascaded Biquad Stages)
+    float64 decim1B0 = 0.0, decim1B1 = 0.0, decim1B2 = 0.0, decim1A1 = 0.0, decim1A2 = 0.0;
+    float64 decim2B0 = 0.0, decim2B1 = 0.0, decim2B2 = 0.0, decim2A1 = 0.0, decim2A2 = 0.0;
+
+    float64 pnF = 0.05;
+    const float64 PN_Q = 0.28;
+
+    // Global Runtime State
+    float64 pitchBendNorm = 0.0;
+    bool sustainPedal = false;
+    int64 voiceAgeCounter = 0;
+    float64 lfoPhase = 0.0;
+    float64 decim1Z1 = 0.0, decim1Z2 = 0.0;
+    float64 decim2Z1 = 0.0, decim2Z2 = 0.0;
+    int bbdWriteIdx = 0;
+    float64 bbdLfoPhase = 0.0;
+    float64 bbdLpL = 0.0, bbdLpR = 0.0;
+    int32 rngState = 0x5A3C9E17;
+    int uiUpdateCounter = 0;
+    int uiUpdateInterval = 735;
+
+    // ========================================================================
+    // PARAMETER EVENT HANDLERS
+    // ========================================================================
+    event masterGainDb    (float v) { pMasterGainDb = float64 (v); updateCoefficients(); }
+    event pitchBendRange  (float v) { pPbRange = float64 (v); }
+    event w1Ratio         (float v) { pW1Ratio = float64 (v); updateCoefficients(); }
+    event w1Fine          (float v) { pW1Fine = float64 (v); updateCoefficients(); }
+    event w2Ratio         (float v) { pW2Ratio = float64 (v); updateCoefficients(); }
+    event w2Fine          (float v) { pW2Fine = float64 (v); updateCoefficients(); }
+    event w3Ratio         (float v) { pW3Ratio = float64 (v); updateCoefficients(); }
+    event w3Fine          (float v) { pW3Fine = float64 (v); updateCoefficients(); }
+    event wheelWeight     (float v) { pWeight = float64 (v); updateCoefficients(); }
+    event bearingChaos    (float v) { pChaos = float64 (v); }
+    event variableWidth   (float v) { pWidth = float64 (v); }
+    event xAsymmetry      (float v) { pXAsym = float64 (v); }
+    event yAsymmetry      (float v) { pYAsym = float64 (v); }
+    event toothPointy     (float v) { pPointy = float64 (v); }
+    event shapeComplexity (float v) { pComplexity = float64 (v); }
+    event alloyType       (float v) { pAlloyType = int (v + 0.5f); }
+    event magneticDrive   (float v) { pDrive = float64 (v); updateCoefficients(); }
+    event magneticBleed   (float v) { pBleed = float64 (v); }
+    event fmAlgorithm     (float v) { pFmAlgo = int (v + 0.5f); }
+    event fmMode          (float v) { pFmMode = int (v + 0.5f); }
+    event fmDepth         (float v) { pFmDepth = float64 (v); }
+    event w3Feedback      (float v) { pFbDepth = float64 (v); }
+    event w1Level         (float v) { pLvlW1 = float64 (v); }
+    event w2Level         (float v) { pLvlW2 = float64 (v); }
+    event w3Level         (float v) { pLvlW3 = float64 (v); }
+    event noiseLevel      (float v) { pLvlNoise = float64 (v); }
+    event junoHpfMode     (float v) { pHpfMode = int (v + 0.5f); updateCoefficients(); }
+    event vcfCutoff       (float v) { pVcfCutoff = float64 (v); }
+    event vcfResonance    (float v) { pVcfRes = float64 (v); updateCoefficients(); }
+    event vcfEnvDepth     (float v) { pVcfEnvDepth = float64 (v); updateCoefficients(); }
+    event vcfEnvPolarity  (float v) { pVcfEnvPolarity = int (v + 0.5f); updateCoefficients(); }
+    event vcfKeyFollow    (float v) { pVcfKeyFollow = float64 (v); }
+    event envAttack       (float v) { pEnvAttack = float64 (v); updateCoefficients(); }
+    event envDecay        (float v) { pEnvDecay = float64 (v); updateCoefficients(); }
+    event envSustain      (float v) { pEnvSustain = float64 (v); }
+    event envRelease      (float v) { pEnvRelease = float64 (v); updateCoefficients(); }
+    event vcaMode         (float v) { pVcaGateMode = (v >= 0.5f); }
+    event envToFm         (float v) { pEnvToFm = (v >= 0.5f); }
+    event lfoRate         (float v) { pLfoRate = float64 (v); updateCoefficients(); }
+    event lfoDelay        (float v) { pLfoDelay = float64 (v); updateCoefficients(); }
+    event lfoToPitch      (float v) { pLfoPitch = float64 (v); }
+    event lfoToVcf        (float v) { pLfoVcf = float64 (v); }
+    event lfoToWidth      (float v) { pLfoWidth = float64 (v); }
+    event chorusMode      (float v) { pChorusMode = int (v + 0.5f); updateCoefficients(); }
+
+    event oversampling (float v)
+    {
+        int newIdx = clamp (int (v + 0.5f), 0, 3);
+        if (newIdx != pOsIndex)
+        {
+            int oldFactor = osFactor;
+            pOsIndex = newIdx;
+            osFactor = 1 << newIdx; // 1, 2, 4, or 8
+
+            // Preserve phase increment & delay counter continuity if changed mid-note
+            float64 ratio = float64 (oldFactor) / float64 (osFactor);
+            for (int i = 0; i < NUM_VOICES; ++i)
+            {
+                voices[i].w1.currInc *= ratio;
+                voices[i].w2.currInc *= ratio;
+                voices[i].w3.currInc *= ratio;
+                voices[i].lfoDelayCnt /= ratio;
+            }
+
+            decim1Z1 = 0.0;
+            decim1Z2 = 0.0;
+            decim2Z1 = 0.0;
+            decim2Z2 = 0.0;
+
+            updateCoefficients();
+        }
+    }
+
+    // ========================================================================
+    // INITIALIZATION & COEFFICIENT CALCULATION
+    // ========================================================================
+    void init()
+    {
+        updateCoefficients();
+    }
+
+    void updateCoefficients()
+    {
+        float64 srate = processor.frequency;
+        osSrate = srate * float64 (osFactor);
+        invOsSrate = 1.0 / osSrate;
+        uiUpdateInterval = max (1, int (srate / 60.0));
+
+        masterGain = pow (10.0, pMasterGainDb / 20.0);
+
+        w1Mult = pW1Ratio * pow (2.0, pW1Fine / 1200.0);
+        w2Mult = pW2Ratio * pow (2.0, pW2Fine / 1200.0);
+        w3Mult = pW3Ratio * pow (2.0, pW3Fine / 1200.0);
+
+        inertiaCoeff = pow (0.0005, pWeight);
+        tanhDrive = safeTanh (pDrive);
+
+        // Mode 0: +4 dB Low-Shelf Bass Boost at 75 Hz (Q = 0.707)
+        float64 shelfA  = pow (10.0, 4.0 / 40.0);
+        float64 shelfW0 = TWO_PI * 75.0 * invOsSrate;
+        float64 shelfCs = cos (shelfW0);
+        float64 shelfSn = sin (shelfW0);
+        float64 shelfAl = shelfSn * 0.5 * sqrt ((shelfA + 1.0 / shelfA) * (1.0 / 0.707 - 1.0) + 2.0);
+        float64 shelfSq = 2.0 * sqrt (shelfA) * shelfAl;
+        float64 shelfA0 = (shelfA + 1.0) + (shelfA - 1.0) * shelfCs + shelfSq;
+        shelfB0 = (shelfA * ((shelfA + 1.0) - (shelfA - 1.0) * shelfCs + shelfSq)) / shelfA0;
+        shelfB1 = (2.0 * shelfA * ((shelfA - 1.0) - (shelfA + 1.0) * shelfCs)) / shelfA0;
+        shelfB2 = (shelfA * ((shelfA + 1.0) - (shelfA - 1.0) * shelfCs - shelfSq)) / shelfA0;
+        shelfA1 = (-2.0 * ((shelfA - 1.0) + (shelfA + 1.0) * shelfCs)) / shelfA0;
+        shelfA2 = ((shelfA + 1.0) + (shelfA - 1.0) * shelfCs - shelfSq) / shelfA0;
+
+        // Modes 1..3: 1-pole TPT HPF at 140 Hz, 320 Hz, 680 Hz
+        float64 hpfFreq = (pHpfMode == 1) ? 140.0 : ((pHpfMode == 2) ? 320.0 : 680.0);
+        hpfG = tan (pi * hpfFreq * invOsSrate);
+        hpfInv1pg = 1.0 / (1.0 + hpfG);
+
+        // IR3109 VCF
+        vcfK = pVcfRes * 4.02;
+        vcfEnvAmt = pVcfEnvDepth * (pVcfEnvPolarity == 0 ? 1.0 : -1.0);
+
+        // ADSR Rates
+        envAttCoeff = 1.0 - exp (-1.0 / (max (pEnvAttack, 1.0) * 0.001 * osSrate));
+        envDecCoeff = 1.0 - exp (-1.0 / (max (pEnvDecay, 5.0) * 0.001 * osSrate));
+        envRelCoeff = 1.0 - exp (-1.0 / (max (pEnvRelease, 5.0) * 0.001 * osSrate));
+        gateSlew = 1.0 - exp (-1.0 / (0.003 * osSrate));
+
+        // Delayed LFO
+        lfoInc = pLfoRate * invOsSrate;
+        lfoDelaySamples = pLfoDelay * 0.001 * osSrate;
+        lfoFadeInc = 1.0 / max (0.15 * osSrate, 1.0);
+
+        // BBD Stereo Chorus
+        float64 bbdLfoRate = (pChorusMode == 1) ? 0.50 : 0.80;
+        bbdLfoInc = bbdLfoRate / srate;
+        float64 bbdLpG = tan (pi * min (10000.0, srate * 0.45) / srate);
+        bbdLpCoeff = bbdLpG / (1.0 + bbdLpG);
+
+        // 4-Pole Butterworth Decimation Filter (~18.5 kHz @ oversampled rate)
+        if (osFactor > 1)
+        {
+            float64 decimFc = min (18500.0, srate * 0.43);
+            float64 w0 = TWO_PI * decimFc * invOsSrate;
+            float64 cosW0 = cos (w0);
+            float64 sinW0 = sin (w0);
+
+            // Stage 1: Q = 0.54119610
+            float64 alpha1 = sinW0 / (2.0 * 0.54119610);
+            float64 norm1 = 1.0 / (1.0 + alpha1);
+            decim1B0 = ((1.0 - cosW0) * 0.5) * norm1;
+            decim1B1 = (1.0 - cosW0) * norm1;
+            decim1B2 = decim1B0;
+            decim1A1 = (-2.0 * cosW0) * norm1;
+            decim1A2 = (1.0 - alpha1) * norm1;
+
+            // Stage 2: Q = 1.30656296
+            float64 alpha2 = sinW0 / (2.0 * 1.30656296);
+            float64 norm2 = 1.0 / (1.0 + alpha2);
+            decim2B0 = ((1.0 - cosW0) * 0.5) * norm2;
+            decim2B1 = (1.0 - cosW0) * norm2;
+            decim2B2 = decim2B0;
+            decim2A1 = (-2.0 * cosW0) * norm2;
+            decim2A2 = (1.0 - alpha2) * norm2;
+        }
+
+        // Mechanical Bearing Noise Bandpass (~1.65 kHz @ oversampled rate)
+        pnF = 2.0 * sin (pi * 1650.0 * invOsSrate);
+    }
+
+    // ========================================================================
+    // DSP HELPERS
+    // ========================================================================
+    float64 safeTanh (float64 x)
+    {
+        if (x > 20.0) return 1.0;
+        if (x < -20.0) return -1.0;
+        return tanh (x);
+    }
+
+    float64 signum (float64 x)
+    {
+        return x > 0.0 ? 1.0 : (x < 0.0 ? -1.0 : 0.0);
+    }
+
+    float64 nextRandUnipolar()
+    {
+        rngState ^= (rngState << 13);
+        rngState ^= (rngState >>> 17);
+        rngState ^= (rngState << 5);
+        return float64 (rngState & 0x7FFFFFFF) / 2147483648.0;
+    }
+
+    float64 nextRandBipolar()
+    {
+        return nextRandUnipolar() * 2.0 - 1.0;
+    }
+
+    float64 processWheel (WheelState& w, float64 baseFreq, float64 fmMod,
+                          float64 effWidth, float64 effXAsym, float64 effFm,
+                          float64 adjSig, bool isW3)
+    {
+        // 1. Rotational Inertia & Motor FM
+        float64 targetInc = baseFreq * invOsSrate;
+        if (pFmMode == 1)
+        {
+            targetInc *= (1.0 + effFm * 1.5 * fmMod);
+            targetInc = clamp (targetInc, 0.0, 0.45);
+        }
+        w.currInc += (targetInc - w.currInc) * inertiaCoeff;
+
+        w.phase += w.currInc;
+        w.phase -= floor (w.phase);
+
+        // 2. Brownian Chaos Wobble
+        float64 wobblePhase = w.phase + pChaos * 0.015 * w.jitP;
+        float64 wobbleAmp   = 1.0 + pChaos * 0.08 * w.jitA;
+
+        // Pickup FM (Phase Modulation) & W3 Alloy-Damped Self-Feedback
+        float64 p = wobblePhase;
+        if (pFmMode == 0)
+            p += effFm * 0.5 * fmMod;
+
+        if (isW3 && pFbDepth > 0.0)
+        {
+            float64 fbSig = 0.5 * (w.prevOut + w.prevOut2);
+            p += pFbDepth * 0.42 * fbSig;
+        }
+
+        // 3. X-Asymmetry & Variable Width Piecewise Phase Distortion
+        p -= floor (p);
+        float64 k = clamp (effWidth + effXAsym * 0.35, 0.05, 0.95);
+        float64 pDist = (p < k)
+            ? (0.5 * (p / k))
+            : (0.5 + 0.5 * ((p - k) / (1.0 - k)));
+
+        // 4. Round-to-Pointy Power-Law Shaping
+        float64 s = sin (TWO_PI * pDist);
+        float64 sPointed = signum (s) * pow (abs (s) + DENORM, 1.0 - 0.78 * pPointy);
+
+        // 5. Shape Complexity Wavefolding
+        float64 sComplex = sin (HALF_PI * sPointed * (1.0 + 2.5 * pComplexity));
+
+        // 6. Y-Asymmetry Axial Proximity Wobble & Bias
+        float64 sBiased = (sComplex * wobbleAmp)
+                        + (pYAsym * 0.45)
+                        + (pYAsym * 0.3 * sComplex * abs (sComplex));
+
+        // Magnetic Bleed / Crosstalk
+        float64 sIn = sBiased + pBleed * 0.12 * adjSig;
+
+        // 7. Alloy Metallurgy Saturation & Hysteresis
+        float64 outVal = 0.0;
+        if (pAlloyType == 0)
+        {
+            // Soft Iron
+            outVal = safeTanh (pDrive * sIn) / tanhDrive;
+        }
+        else if (pAlloyType == 1)
+        {
+            // High-Carbon Steel
+            float64 xHys = 0.85 * sIn + 0.15 * w.hState + DENORM;
+            w.hState = xHys;
+            outVal = (xHys > 0.0) ? safeTanh (pDrive * 1.3 * xHys) : safeTanh (pDrive * 0.7 * xHys);
+        }
+        else
+        {
+            // Nickel-Cobalt
+            outVal = safeTanh (pDrive * (sIn + 0.25 * sin (3.0 * sIn)));
+        }
+
+        if (isW3)
+            w.prevOut2 = w.prevOut;
+
+        w.prevOut = outVal;
+        return outVal;
+    }
+
+    // ========================================================================
+    // VOICE ALLOCATION & MIDI DISPATCH
+    // ========================================================================
+    void triggerVoice (int note, int vel)
+    {
+        voiceAgeCounter += 1;
+        int bestIdx = -1;
+        bool foundFree = false;
+
+        // Pass 1: Reuse same note or grab idle voice
+        for (int i = 0; i < NUM_VOICES; ++i)
+        {
+            if (voices[i].active && voices[i].note == note)
+            {
+                bestIdx = i;
+                foundFree = true;
+                break;
+            }
+            if (!voices[i].active && !foundFree)
+            {
+                bestIdx = i;
+                foundFree = true;
+            }
+        }
+
+        // Pass 2: Oldest-note voice stealing (prefer Release stage)
+        if (!foundFree)
+        {
+            bool foundRel = false;
+            int64 bestAge = 9223372036854775807i64;
+            for (int i = 0; i < NUM_VOICES; ++i)
+            {
+                if (voices[i].envStage == 4)
+                {
+                    if (!foundRel || voices[i].age < bestAge)
+                    {
+                        foundRel = true;
+                        bestAge = voices[i].age;
+                        bestIdx = i;
+                    }
+                }
+                else if (!foundRel)
+                {
+                    if (voices[i].age < bestAge)
+                    {
+                        bestAge = voices[i].age;
+                        bestIdx = i;
+                    }
+                }
+            }
+        }
+
+        if (bestIdx < 0)
+            bestIdx = 0;
+
+        bool wasIdle = !voices[bestIdx].active;
+        float64 baseHz = 440.0 * pow (2.0, float64 (note - 69) / 12.0);
+
+        voices[bestIdx].active = true;
+        voices[bestIdx].note = note;
+        voices[bestIdx].vel = float64 (vel) / 127.0;
+        voices[bestIdx].age = voiceAgeCounter;
+        voices[bestIdx].gate = 1;
+        voices[bestIdx].envStage = 1;
+        voices[bestIdx].lfoDelayCnt = 0.0;
+        voices[bestIdx].lfoEnv = (lfoDelaySamples <= 1.0) ? 1.0 : 0.0;
+
+        voices[bestIdx].w1.freq = baseHz;
+        voices[bestIdx].w2.freq = baseHz;
+        voices[bestIdx].w3.freq = baseHz;
+
+        if (wasIdle)
+        {
+            voices[bestIdx].envVal = 0.0;
+            voices[bestIdx].gateEnv = 0.0;
+            voices[bestIdx].w1.phase = nextRandUnipolar();
+            voices[bestIdx].w2.phase = nextRandUnipolar();
+            voices[bestIdx].w3.phase = nextRandUnipolar();
+
+            bool weightless = (pWeight <= 0.001);
+            voices[bestIdx].w1.currInc = weightless ? (baseHz * w1Mult * invOsSrate) : 0.0;
+            voices[bestIdx].w2.currInc = weightless ? (baseHz * w2Mult * invOsSrate) : 0.0;
+            voices[bestIdx].w3.currInc = weightless ? (baseHz * w3Mult * invOsSrate) : 0.0;
+
+            voices[bestIdx].w1.hState = 0.0;
+            voices[bestIdx].w2.hState = 0.0;
+            voices[bestIdx].w3.hState = 0.0;
+            voices[bestIdx].w1.prevOut = 0.0;
+            voices[bestIdx].w2.prevOut = 0.0;
+            voices[bestIdx].w3.prevOut = 0.0;
+            voices[bestIdx].w3.prevOut2 = 0.0;
+
+            voices[bestIdx].hpfS1 = 0.0;
+            voices[bestIdx].hpfB1 = 0.0;
+            voices[bestIdx].hpfB2 = 0.0;
+            voices[bestIdx].vcfS1 = 0.0;
+            voices[bestIdx].vcfS2 = 0.0;
+            voices[bestIdx].vcfS3 = 0.0;
+            voices[bestIdx].vcfS4 = 0.0;
+            voices[bestIdx].dcX1 = 0.0;
+            voices[bestIdx].dcY1 = 0.0;
+        }
+    }
+
+    void releaseVoice (int note)
+    {
+        for (int i = 0; i < NUM_VOICES; ++i)
+        {
+            if (voices[i].active && voices[i].note == note)
+            {
+                if (sustainPedal)
+                {
+                    voices[i].gate = 2;
+                }
+                else
+                {
+                    voices[i].gate = 0;
+                    voices[i].envStage = 4;
+                }
+            }
+        }
+    }
+
+    void releaseSustainedVoices()
+    {
+        for (int i = 0; i < NUM_VOICES; ++i)
+        {
+            if (voices[i].active && voices[i].gate == 2)
+            {
+                voices[i].gate = 0;
+                voices[i].envStage = 4;
+            }
+        }
+    }
+
+    event midiIn (std::midi::Message msg)
+    {
+        int status = (msg.message >> 16) & 0xF0;
+        int d1 = (msg.message >> 8) & 0x7F;
+        int d2 = msg.message & 0x7F;
+
+        if (status == 0x90 && d2 > 0)
+        {
+            triggerVoice (d1, d2);
+        }
+        else if (status == 0x80 || (status == 0x90 && d2 == 0))
+        {
+            releaseVoice (d1);
+        }
+        else if (status == 0xE0)
+        {
+            int pbRaw = (d2 * 128 + d1) - 8192;
+            pitchBendNorm = clamp (float64 (pbRaw) / 8192.0, -1.0, 1.0);
+        }
+        else if (status == 0xB0)
+        {
+            if (d1 == 64)
+            {
+                sustainPedal = (d2 >= 64);
+                if (!sustainPedal)
+                    releaseSustainedVoices();
+            }
+            else if (d1 == 120 || d1 == 123)
+            {
+                for (int i = 0; i < NUM_VOICES; ++i)
+                {
+                    voices[i].active = false;
+                    voices[i].envStage = 0;
+                    voices[i].envVal = 0.0;
+                }
+            }
+        }
+    }
+
+    // ========================================================================
+    // TELEMETRY EMISSION FOR VISUALIZER
+    // ========================================================================
+    void emitTelemetry()
+    {
+        TonewheelSynthTypes::Telemetry t;
+        int mask = 0;
+        int bestIdx = -1;
+        int64 bestAge = -1;
+
+        for (int i = 0; i < NUM_VOICES; ++i)
+        {
+            if (voices[i].active)
+            {
+                mask |= (1 << i);
+                if (voices[i].age > bestAge)
+                {
+                    bestAge = voices[i].age;
+                    bestIdx = i;
+                }
+            }
+        }
+
+        t.activeMask = mask;
+        if (bestIdx >= 0)
+        {
+            t.w1Phase = float (voices[bestIdx].w1.phase);
+            t.w2Phase = float (voices[bestIdx].w2.phase);
+            t.w3Phase = float (voices[bestIdx].w3.phase);
+            t.w1JitP  = float (voices[bestIdx].w1.jitP);
+            t.w2JitP  = float (voices[bestIdx].w2.jitP);
+            t.w3JitP  = float (voices[bestIdx].w3.jitP);
+            t.w1JitA  = float (voices[bestIdx].w1.jitA);
+            t.w2JitA  = float (voices[bestIdx].w2.jitA);
+            t.w3JitA  = float (voices[bestIdx].w3.jitA);
+            t.w1Out   = float (voices[bestIdx].w1.prevOut);
+            t.w2Out   = float (voices[bestIdx].w2.prevOut);
+            t.w3Out   = float (voices[bestIdx].w3.prevOut);
+        }
+
+        telemetry <- t;
+    }
+
+    // ========================================================================
+    // MAIN AUDIO PROCESSING LOOP (SELECTABLE OVERSAMPLING + 4-POLE DECIMATION)
+    // ========================================================================
+    void main()
+    {
+        loop
+        {
+            float64 srate = processor.frequency;
+            float64 pbMult = pow (2.0, (pitchBendNorm * pPbRange) / 12.0);
+            float64 decimOut = 0.0;
+
+            for (int osStep = 0; osStep < osFactor; ++osStep)
+            {
+                // Advance Global LFO (Triangle in [-1, +1])
+                lfoPhase += lfoInc;
+                lfoPhase -= floor (lfoPhase);
+                float64 lfoTri = (lfoPhase < 0.5)
+                    ? (4.0 * lfoPhase - 1.0)
+                    : (3.0 - 4.0 * lfoPhase);
+
+                float64 mixVoices = 0.0;
+
+                for (int vi = 0; vi < NUM_VOICES; ++vi)
+                {
+                    if (!voices[vi].active)
+                        continue;
+
+                    // A. ADSR Envelope & VCA Gate
+                    int stage = voices[vi].envStage;
+                    float64 envVal = voices[vi].envVal;
+
+                    if (stage == 1)
+                    {
+                        envVal += (1.25 - envVal) * envAttCoeff;
+                        if (envVal >= 1.0)
+                        {
+                            envVal = 1.0;
+                            voices[vi].envStage = 2;
+                        }
+                    }
+                    else if (stage == 2)
+                    {
+                        envVal += (pEnvSustain - envVal) * envDecCoeff;
+                        if (abs (envVal - pEnvSustain) < 0.0005)
+                        {
+                            envVal = pEnvSustain;
+                            voices[vi].envStage = 3;
+                        }
+                    }
+                    else if (stage == 3)
+                    {
+                        envVal += (pEnvSustain - envVal) * envDecCoeff;
+                    }
+                    else if (stage == 4)
+                    {
+                        envVal += (0.0 - envVal) * envRelCoeff;
+                        if (envVal < 0.0001)
+                        {
+                            envVal = 0.0;
+                            voices[vi].envStage = 0;
+                            voices[vi].active = false;
+                        }
+                    }
+                    voices[vi].envVal = envVal;
+
+                    float64 targetGate = (voices[vi].gate > 0) ? 1.0 : 0.0;
+                    voices[vi].gateEnv += (targetGate - voices[vi].gateEnv) * gateSlew;
+
+                    // B. Delayed LFO Fade-In
+                    if (voices[vi].lfoDelayCnt < lfoDelaySamples)
+                    {
+                        voices[vi].lfoDelayCnt += 1.0;
+                    }
+                    else if (voices[vi].lfoEnv < 1.0)
+                    {
+                        voices[vi].lfoEnv = min (1.0, voices[vi].lfoEnv + lfoFadeInc);
+                    }
+                    float64 vLfo = lfoTri * voices[vi].lfoEnv;
+
+                    // C. Brownian Chaos Random-Walk (~every 32 oversampled ticks)
+                    voices[vi].chaosCnt += 1;
+                    if (voices[vi].chaosCnt >= 32)
+                    {
+                        voices[vi].chaosCnt = 0;
+                        voices[vi].w1.jitPTgt = clamp (voices[vi].w1.jitPTgt * 0.94 + nextRandBipolar() * 0.28, -1.0, 1.0);
+                        voices[vi].w1.jitATgt = clamp (voices[vi].w1.jitATgt * 0.94 + nextRandBipolar() * 0.28, -1.0, 1.0);
+                        voices[vi].w2.jitPTgt = clamp (voices[vi].w2.jitPTgt * 0.94 + nextRandBipolar() * 0.28, -1.0, 1.0);
+                        voices[vi].w2.jitATgt = clamp (voices[vi].w2.jitATgt * 0.94 + nextRandBipolar() * 0.28, -1.0, 1.0);
+                        voices[vi].w3.jitPTgt = clamp (voices[vi].w3.jitPTgt * 0.94 + nextRandBipolar() * 0.28, -1.0, 1.0);
+                        voices[vi].w3.jitATgt = clamp (voices[vi].w3.jitATgt * 0.94 + nextRandBipolar() * 0.28, -1.0, 1.0);
+                    }
+
+                    voices[vi].w1.jitP += (voices[vi].w1.jitPTgt - voices[vi].w1.jitP) * 0.08;
+                    voices[vi].w1.jitA += (voices[vi].w1.jitATgt - voices[vi].w1.jitA) * 0.08;
+                    voices[vi].w2.jitP += (voices[vi].w2.jitPTgt - voices[vi].w2.jitP) * 0.08;
+                    voices[vi].w2.jitA += (voices[vi].w2.jitATgt - voices[vi].w2.jitA) * 0.08;
+                    voices[vi].w3.jitP += (voices[vi].w3.jitPTgt - voices[vi].w3.jitP) * 0.08;
+                    voices[vi].w3.jitA += (voices[vi].w3.jitATgt - voices[vi].w3.jitA) * 0.08;
+
+                    // D. Pitch, LFO Width/Asym & Effective FM Depth
+                    float64 lfoPitchMult = pow (2.0, (vLfo * pLfoPitch * 2.0) / 12.0);
+                    float64 noteHz = voices[vi].w1.freq * pbMult * lfoPitchMult;
+
+                    float64 effWidth = clamp (pWidth + vLfo * pLfoWidth * 0.35, 0.10, 0.90);
+                    float64 effXAsym = clamp (pXAsym + vLfo * pLfoWidth * 0.45, -0.80, 0.80);
+                    float64 effFm = pFmDepth * (pEnvToFm ? envVal : 1.0);
+
+                    float64 pW1 = voices[vi].w1.prevOut;
+                    float64 pW2 = voices[vi].w2.prevOut;
+                    float64 pW3 = voices[vi].w3.prevOut;
+
+                    // E. Evaluate 3 Deformable Tonewheels (W3 -> W2 -> W1)
+                    float64 w3Out = processWheel (
+                        voices[vi].w3, noteHz * w3Mult, 0.0,
+                        effWidth, effXAsym, effFm, pW2, true
+                    );
+
+                    float64 modW2 = (pFmAlgo == 1 || pFmAlgo == 3) ? w3Out : 0.0;
+                    float64 w2Out = processWheel (
+                        voices[vi].w2, noteHz * w2Mult, modW2,
+                        effWidth, effXAsym, effFm, 0.5 * (pW1 + pW3), false
+                    );
+
+                    float64 modW1 = (pFmAlgo == 1) ? w2Out
+                                  : ((pFmAlgo == 2) ? (0.5 * (w2Out + w3Out)) : 0.0);
+                    float64 w1Out = processWheel (
+                        voices[vi].w1, noteHz * w1Mult, modW1,
+                        effWidth, effXAsym, effFm, pW2, false
+                    );
+
+                    // F. Mechanical Bearing Noise (Paul Kellet Pink Noise -> SVF Bandpass)
+                    float64 white = nextRandBipolar();
+                    float64 pn0 = 0.99765 * voices[vi].pnB0 + white * 0.0990460 + DENORM;
+                    float64 pn1 = 0.96300 * voices[vi].pnB1 + white * 0.2965164 + DENORM;
+                    float64 pn2 = 0.57000 * voices[vi].pnB2 + white * 1.0526913 + DENORM;
+                    float64 pink = (pn0 + pn1 + pn2 + white * 0.1848) * 0.18;
+                    voices[vi].pnB0 = pn0;
+                    voices[vi].pnB1 = pn1;
+                    voices[vi].pnB2 = pn2;
+
+                    float64 bpLow  = voices[vi].pnBp1 + pnF * voices[vi].pnBp2 + DENORM;
+                    float64 bpHigh = pink - bpLow - PN_Q * voices[vi].pnBp2;
+                    float64 bpBand = pnF * bpHigh + voices[vi].pnBp2;
+                    voices[vi].pnBp1 = bpLow;
+                    voices[vi].pnBp2 = bpBand;
+
+                    // G. 4-Fader Mixer + ~5 Hz DC Blocker
+                    float64 oscMix = (w1Out * pLvlW1) + (w2Out * pLvlW2) + (w3Out * pLvlW3) + (bpBand * pLvlNoise);
+                    float64 dcY = oscMix - voices[vi].dcX1 + 0.9997 * voices[vi].dcY1 + DENORM;
+                    voices[vi].dcX1 = oscMix;
+                    voices[vi].dcY1 = dcY;
+                    float64 sig = dcY;
+
+                    // H. Juno Stepped HPF (Modes 0..3)
+                    float64 hpfOut = 0.0;
+                    if (pHpfMode == 0)
+                    {
+                        hpfOut = shelfB0 * sig + voices[vi].hpfB1;
+                        voices[vi].hpfB1 = shelfB1 * sig - shelfA1 * hpfOut + voices[vi].hpfB2 + DENORM;
+                        voices[vi].hpfB2 = shelfB2 * sig - shelfA2 * hpfOut + DENORM;
+                    }
+                    else
+                    {
+                        float64 hS1 = voices[vi].hpfS1;
+                        float64 hLp = (hpfG * sig + hS1) * hpfInv1pg;
+                        voices[vi].hpfS1 = 2.0 * hLp - hS1 + DENORM;
+                        hpfOut = sig - hLp;
+                    }
+
+                    // I. Juno IR3109 24dB/oct 4-Pole ZDF OTA Low-Pass Filter
+                    float64 keyOct = pVcfKeyFollow * (float64 (voices[vi].note - 60) / 12.0);
+                    float64 envOct = vcfEnvAmt * envVal * 5.5;
+                    float64 lfoOct = vLfo * pLfoVcf * 3.0;
+                    float64 modCut = clamp (pVcfCutoff * pow (2.0, keyOct + envOct + lfoOct), 20.0, osSrate * 0.45);
+
+                    float64 gVcf = tan (pi * modCut * invOsSrate);
+                    float64 G  = gVcf / (1.0 + gVcf);
+                    float64 G2 = G * G;
+                    float64 G3 = G2 * G;
+                    float64 G4 = G2 * G2;
+
+                    float64 s1 = voices[vi].vcfS1;
+                    float64 s2 = voices[vi].vcfS2;
+                    float64 s3 = voices[vi].vcfS3;
+                    float64 s4 = voices[vi].vcfS4;
+
+                    float64 sFb = G3 * s1 + G2 * s2 + G * s3 + s4;
+                    float64 uIn = (hpfOut - vcfK * sFb) / (1.0 + vcfK * G4);
+
+                    float64 v1 = G * (safeTanh (uIn) - s1); float64 y1 = v1 + s1; s1 = y1 + v1 + DENORM;
+                    float64 v2 = G * (safeTanh (y1)  - s2); float64 y2 = v2 + s2; s2 = y2 + v2 + DENORM;
+                    float64 v3 = G * (safeTanh (y2)  - s3); float64 y3 = v3 + s3; s3 = y3 + v3 + DENORM;
+                    float64 v4 = G * (safeTanh (y3)  - s4); float64 y4 = v4 + s4; s4 = y4 + v4 + DENORM;
+
+                    voices[vi].vcfS1 = s1;
+                    voices[vi].vcfS2 = s2;
+                    voices[vi].vcfS3 = s3;
+                    voices[vi].vcfS4 = s4;
+
+                    float64 vcfOut = y4 * (1.0 + 0.14 * vcfK);
+
+                    // J. VCA Envelope & Velocity Scaling
+                    float64 vcaAmp = pVcaGateMode ? voices[vi].gateEnv : envVal;
+                    float64 velGain = 0.35 + 0.65 * voices[vi].vel;
+                    mixVoices += vcfOut * vcaAmp * velGain;
+                }
+
+                // K. 4-Pole Butterworth Anti-Aliasing Decimation Filter
+                if (osFactor > 1)
+                {
+                    float64 s1Out = decim1B0 * mixVoices + decim1Z1;
+                    decim1Z1 = decim1B1 * mixVoices - decim1A1 * s1Out + decim1Z2 + DENORM;
+                    decim1Z2 = decim1B2 * mixVoices - decim1A2 * s1Out + DENORM;
+
+                    decimOut = decim2B0 * s1Out + decim2Z1;
+                    decim2Z1 = decim2B1 * s1Out - decim2A1 * decimOut + decim2Z2 + DENORM;
+                    decim2Z2 = decim2B2 * s1Out - decim2A2 * decimOut + DENORM;
+                }
+                else
+                {
+                    decimOut = mixVoices;
+                }
+            }
+
+            float64 monoSig = decimOut * 0.45;
+            float64 outL = monoSig;
+            float64 outR = monoSig;
+
+            // BBD Stereo Chorus (Host Sample Rate)
+            if (pChorusMode > 0)
+            {
+                bbdL[bbdWriteIdx] = monoSig;
+                bbdR[bbdWriteIdx] = monoSig;
+
+                bbdLfoPhase += bbdLfoInc;
+                bbdLfoPhase -= floor (bbdLfoPhase);
+                float64 bbdTri = (bbdLfoPhase < 0.5)
+                    ? (2.0 * bbdLfoPhase)
+                    : (2.0 - 2.0 * bbdLfoPhase);
+
+                float64 delayMsL = 1.5 + 4.0 * bbdTri;
+                float64 delayMsR = 1.5 + 4.0 * (1.0 - bbdTri);
+
+                float64 maxDelay = float64 (BBD_BUF_SIZE - 4);
+                float64 delaySampL = clamp (delayMsL * 0.001 * srate, 1.0, maxDelay);
+                float64 delaySampR = clamp (delayMsR * 0.001 * srate, 1.0, maxDelay);
+
+                float64 rPosL = float64 (bbdWriteIdx) - delaySampL;
+                if (rPosL < 0.0) rPosL += float64 (BBD_BUF_SIZE);
+                int idx0L = int (floor (rPosL));
+                float64 fracL = rPosL - float64 (idx0L);
+                int idx1L = (idx0L + 1) & BBD_BUF_MASK;
+                float64 wetRawL = bbdL[idx0L & BBD_BUF_MASK] * (1.0 - fracL) + bbdL[idx1L] * fracL;
+
+                float64 rPosR = float64 (bbdWriteIdx) - delaySampR;
+                if (rPosR < 0.0) rPosR += float64 (BBD_BUF_SIZE);
+                int idx0R = int (floor (rPosR));
+                float64 fracR = rPosR - float64 (idx0R);
+                int idx1R = (idx0R + 1) & BBD_BUF_MASK;
+                float64 wetRawR = bbdR[idx0R & BBD_BUF_MASK] * (1.0 - fracR) + bbdR[idx1R] * fracR;
+
+                bbdLpL += (wetRawL - bbdLpL) * bbdLpCoeff + DENORM;
+                bbdLpR += (wetRawR - bbdLpR) * bbdLpCoeff + DENORM;
+
+                outL = 0.72 * monoSig + 0.68 * bbdLpL;
+                outR = 0.72 * monoSig + 0.68 * bbdLpR;
+
+                bbdWriteIdx = (bbdWriteIdx + 1) & BBD_BUF_MASK;
+            }
+
+            // Master Gain & Soft Safety Limiter
+            float spl0 = float (safeTanh (outL * masterGain));
+            float spl1 = float (safeTanh (outR * masterGain));
+
+            out <- float<2> (spl0, spl1);
+
+            uiUpdateCounter += 1;
+            if (uiUpdateCounter >= uiUpdateInterval)
+            {
+                uiUpdateCounter = 0;
+                emitTelemetry();
+            }
+
+            advance();
+        }
+    }
+}

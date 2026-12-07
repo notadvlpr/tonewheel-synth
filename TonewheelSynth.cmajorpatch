@@ -1,0 +1,16 @@
+{
+  "CmajorVersion": 1,
+  "ID": "com.dsparchitect.tonewheelsynth",
+  "version": "1.0.0",
+  "name": "Tonewheel Synth",
+  "description": "Physical Tonewheel FM + Juno-106 Polyphonic Synth",
+  "manufacturer": "DSP Audio Architect",
+  "category": "Synth",
+  "isInstrument": true,
+  "source": "TonewheelSynth.cmajor",
+  "view": {
+    "src": "index.js",
+    "width": 960,
+    "height": 640
+  }
+}
